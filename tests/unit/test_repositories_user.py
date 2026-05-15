@@ -292,13 +292,21 @@ class TestIncrementProfileViews:
     async def test_increments_by_one(self, repo: UserRepository) -> None:
         await repo.create_user(user_id=1, username="alice")
 
+        # Note: SQLAlchemy's identity map makes ``increment_profile_views``
+        # return the same in-session ``User`` instance every time, so we
+        # must read ``profile_views_count`` between calls rather than
+        # buffering the references and asserting at the end.
         first = await repo.increment_profile_views(1)
-        second = await repo.increment_profile_views(1)
-        third = await repo.increment_profile_views(1)
+        assert first is not None
+        assert first.profile_views_count == 1
 
-        assert first is not None and first.profile_views_count == 1
-        assert second is not None and second.profile_views_count == 2
-        assert third is not None and third.profile_views_count == 3
+        second = await repo.increment_profile_views(1)
+        assert second is not None
+        assert second.profile_views_count == 2
+
+        third = await repo.increment_profile_views(1)
+        assert third is not None
+        assert third.profile_views_count == 3
 
     async def test_returns_none_for_missing_user(self, repo: UserRepository) -> None:
         assert await repo.increment_profile_views(9999) is None
