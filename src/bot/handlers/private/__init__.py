@@ -1,12 +1,14 @@
 """Routers for private-chat handlers (1-on-1 DMs with the bot).
 
-The router exported here is currently empty; concrete handlers (``/start``,
-profile, wallet, deal wizard, ...) will be attached in subsequent tasks
-of Phase 0 and Phase 1.
+Sub-routers for each handler module are included here.  The ``private``
+router is then attached to the root router by :func:`src.bot.routers.create_router`.
 """
 
 from aiogram import Router
 
+from src.bot.handlers.private import start
+
 router = Router(name="private")
+router.include_router(start.router)
 
 __all__ = ["router"]
