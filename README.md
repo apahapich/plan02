@@ -44,11 +44,14 @@ Python 3.12 · aiogram 3.28+ · SQLAlchemy 2.0 (async) · PostgreSQL 15 · Redis
 git clone <repo>
 cd garant-bot
 cp .env.example .env  # заполнить токены
-docker compose up -d  # postgres + redis
+docker compose up -d postgres redis  # only dependencies for local dev
 poetry install
 poetry run alembic upgrade head
 poetry run python -m src.bot.main
 ```
+
+> Если Poetry зависает или недоступен — используй venv + pip.
+> Подробная инструкция: [`docs/11_phase0_manual_run.md`](docs/11_phase0_manual_run.md).
 
 ## План разработки (фазы)
 
@@ -62,6 +65,11 @@ poetry run python -m src.bot.main
 - [ ] **Фаза 5** — админка.
 - [ ] **Фаза 6** — полировка.
 - [ ] **Фаза 7** — прод-деплой.
+
+## Phase 0 manual run
+
+Инструкция по ручному запуску и чеклист проверки `/start` — в
+[`docs/11_phase0_manual_run.md`](docs/11_phase0_manual_run.md).
 
 ## Лицензия
 
