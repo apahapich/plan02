@@ -1,0 +1,53 @@
+[tool.poetry]
+name = "garant-bot"
+version = "0.1.0"
+description = "Telegram escrow bot with reputation system"
+authors = ["apahapich"]
+readme = "README.md"
+packages = [{include = "src"}]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+aiogram = ">=3.28,<4"
+sqlalchemy = {extras = ["asyncio"], version = ">=2.0,<2.1"}
+asyncpg = "*"
+alembic = "*"
+redis = "*"
+pydantic = ">=2.0"
+pydantic-settings = "*"
+apscheduler = ">=3.10"
+httpx = "*"
+loguru = "*"
+sentry-sdk = "*"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "*"
+pytest-asyncio = "*"
+pytest-cov = "*"
+ruff = "*"
+mypy = "*"
+factory-boy = "*"
+aiosqlite = "*"
+testcontainers = {extras = ["postgres"], version = "*"}
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "A", "C4", "T20"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/core/"]
