@@ -86,8 +86,13 @@ poetry install
 ### 2. Поднять PostgreSQL и Redis (если не запущены)
 
 ```bash
-docker compose up -d
+docker compose up -d postgres redis
 ```
+
+> **Важно:** поднимаем только сервисы `postgres` и `redis`, а не весь
+> `docker-compose.yml`. Сервис `bot` в compose запускать **не нужно** —
+> иначе получится два конкурирующих polling-процесса. Бот запускается
+> локально на следующем шаге.
 
 ### 3. Применить миграции
 
@@ -97,7 +102,7 @@ poetry run alembic upgrade head
 
 Ожидаемый вывод:
 ```
-INFO  [alembic.runtime.migration] Running upgrade  -> 0001, users + wallets tables
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_users_wallets
 ```
 
 ### 4. Запустить бота
@@ -170,7 +175,7 @@ LIMIT 5;
 | Симптом | Причина | Решение |
 |---|---|---|
 | `ValidationError: tg_bot_token` | Не задан `TG_BOT_TOKEN` в `.env` | Заполни `.env` |
-| `asyncpg.exceptions.ConnectionRefusedError` | PostgreSQL не запущен | `docker compose up -d` |
+| `asyncpg.exceptions.ConnectionRefusedError` | PostgreSQL не запущен | `docker compose up -d postgres redis` |
 | `asyncpg.exceptions.InvalidPasswordError` | Неверный `POSTGRES_PASSWORD` | Проверь `.env` |
 | `alembic.util.exc.CommandError: Can't locate revision` | Миграции не применены | `alembic upgrade head` |
 | `NotImplementedError: Webhook mode` | `TG_USE_WEBHOOK=true` в `.env` | Установи `TG_USE_WEBHOOK=false` |
