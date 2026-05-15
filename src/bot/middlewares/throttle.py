@@ -23,8 +23,8 @@ class ThrottleMiddleware(BaseMiddleware):
     """Pass-through placeholder for the future Redis-backed rate-limiter.
 
     The real implementation will reject (silently drop or reply with
-    "Слишком часто") requests that exceed per-action limits. Until then
-    every update flows straight through.
+    "Too many requests") requests that exceed per-action limits. Until
+    then every update flows straight through.
     """
 
     async def __call__(

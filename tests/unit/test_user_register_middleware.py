@@ -313,3 +313,72 @@ class TestRollbackOnError:
         # The service was constructed and called before the handler raised.
         assert len(harness.service_instances) == 1
         assert len(harness.service_instances[0].calls) == 1
+
+    async def test_service_exception_triggers_rollback_and_skips_handler(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If ``register_or_update_user`` raises, no handler runs and the
+        session is rolled back / closed cleanly.
+
+        This guards the contract that any failure during user
+        registration (DB outage, integrity error, validation error, ...)
+        propagates out of the middleware without ever leaking commits
+        or invoking downstream handlers.
+        """
+        fake_session = FakeSession()
+
+        def fake_async_session() -> FakeSessionContextManager:
+            return FakeSessionContextManager(fake_session)
+
+        class FailingUserService:
+            """Always blows up on registration."""
+
+            async def register_or_update_user(self, payload: Any) -> Any:
+                raise RuntimeError("registration failed")
+
+        constructed: list[FailingUserService] = []
+
+        def failing_user_service(*, user_repo: Any, wallet_repo: Any) -> FailingUserService:
+            instance = FailingUserService()
+            constructed.append(instance)
+            return instance
+
+        monkeypatch.setattr(
+            "src.bot.middlewares.user_register.async_session",
+            fake_async_session,
+        )
+        monkeypatch.setattr(
+            "src.bot.middlewares.user_register.UserRepository",
+            lambda session: ("fake-user-repo", session),
+        )
+        monkeypatch.setattr(
+            "src.bot.middlewares.user_register.WalletRepository",
+            lambda session: ("fake-wallet-repo", session),
+        )
+        monkeypatch.setattr(
+            "src.bot.middlewares.user_register.UserService",
+            failing_user_service,
+        )
+
+        middleware = UserRegisterMiddleware()
+        user = FakeAiogramUser(id=777, username="kaboom")
+
+        handler_calls: list[Any] = []
+
+        async def handler(event: Any, data: dict[str, Any]) -> str:
+            handler_calls.append((event, data))
+            return "should-not-run"
+
+        with pytest.raises(RuntimeError, match="registration failed"):
+            await middleware(handler, FakeEvent(), {"event_from_user": user})
+
+        # Handler must never execute when registration fails.
+        assert handler_calls == []
+        # Service was constructed once and we know it raised.
+        assert len(constructed) == 1
+        # No commit; rollback at least once (via async_session's __aexit__);
+        # session is always closed.
+        assert fake_session.commits == 0
+        assert fake_session.rollbacks >= 1
+        assert fake_session.closes == 1
