@@ -1,6 +1,7 @@
 """Unit tests for src/bot/config.py."""
 
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -24,6 +25,8 @@ def make_settings(**kwargs: object) -> Settings:
 
 
 class TestIntListParsing:
+    """Parsing via constructor kwargs (fast path, no I/O)."""
+
     def test_admin_ids_comma_string(self) -> None:
         s = make_settings(admin_ids="1,2,3")
         assert s.admin_ids == [1, 2, 3]
@@ -53,6 +56,52 @@ class TestIntListParsing:
         assert s.reputation_chat_ids == []
 
 
+class TestEnvFileParsing:
+    """Parsing via a temporary .env file - verifies NoDecode + BeforeValidator pipeline."""
+
+    _BASE_ENV = (
+        "TG_BOT_TOKEN=123456:AAATEST\n"
+        "POSTGRES_PASSWORD=testpass\n"
+        "REDIS_PASSWORD=redispass\n"
+    )
+
+    def _write_env(self, tmp_path: Path, extra: str = "") -> Path:
+        env_file = tmp_path / ".env.test"
+        env_file.write_text(self._BASE_ENV + extra, encoding="utf-8")
+        return env_file
+
+    def test_env_file_admin_ids_comma_list(self, tmp_path: Path) -> None:
+        env_file = self._write_env(tmp_path, "ADMIN_IDS=1,2,3\n")
+        s = Settings(_env_file=str(env_file))  # type: ignore[call-arg]
+        assert s.admin_ids == [1, 2, 3]
+
+    def test_env_file_admin_ids_empty(self, tmp_path: Path) -> None:
+        env_file = self._write_env(tmp_path, "ADMIN_IDS=\n")
+        s = Settings(_env_file=str(env_file))  # type: ignore[call-arg]
+        assert s.admin_ids == []
+
+    def test_env_file_admin_ids_single(self, tmp_path: Path) -> None:
+        env_file = self._write_env(tmp_path, "ADMIN_IDS=8400371392\n")
+        s = Settings(_env_file=str(env_file))  # type: ignore[call-arg]
+        assert s.admin_ids == [8_400_371_392]
+
+    def test_env_file_reputation_chat_ids_negative(self, tmp_path: Path) -> None:
+        env_file = self._write_env(tmp_path, "REPUTATION_CHAT_IDS=-100123,-100456\n")
+        s = Settings(_env_file=str(env_file))  # type: ignore[call-arg]
+        assert s.reputation_chat_ids == [-100123, -100456]
+
+    def test_env_file_reputation_chat_ids_empty(self, tmp_path: Path) -> None:
+        env_file = self._write_env(tmp_path, "REPUTATION_CHAT_IDS=\n")
+        s = Settings(_env_file=str(env_file))  # type: ignore[call-arg]
+        assert s.reputation_chat_ids == []
+
+    def test_env_file_admin_ids_type_is_list_of_int(self, tmp_path: Path) -> None:
+        env_file = self._write_env(tmp_path, "ADMIN_IDS=10,20,30\n")
+        s = Settings(_env_file=str(env_file))  # type: ignore[call-arg]
+        assert isinstance(s.admin_ids, list)
+        assert all(isinstance(x, int) for x in s.admin_ids)
+
+
 class TestDatabaseUrl:
     def test_database_url_basic(self) -> None:
         s = make_settings(
@@ -72,7 +121,6 @@ class TestDatabaseUrl:
             postgres_port=5432,
             postgres_db="garant",
         )
-        # quote_plus encodes @, #, ! etc.
         assert "p%40ss%23word%21" in s.database_url
         assert s.database_url.startswith("postgresql+asyncpg://garant:")
 
