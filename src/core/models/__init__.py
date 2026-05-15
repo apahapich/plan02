@@ -9,10 +9,16 @@ becomes part of ``Base.metadata`` simply by importing
 :mod:`src.core.models`.
 """
 
+from src.core.models.deal import Deal, DealCreatorRole, DealStatus
+from src.core.models.deal_event import DealEvent
 from src.core.models.user import User
 from src.core.models.wallet import Wallet
 
 __all__ = [
+    "Deal",
+    "DealCreatorRole",
+    "DealEvent",
+    "DealStatus",
     "User",
     "Wallet",
 ]
