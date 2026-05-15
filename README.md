@@ -50,6 +50,9 @@ poetry run alembic upgrade head
 poetry run python -m src.bot.main
 ```
 
+> Если Poetry зависает или недоступен — используй venv + pip.
+> Подробная инструкция: [`docs/11_phase0_manual_run.md`](docs/11_phase0_manual_run.md).
+
 ## План разработки (фазы)
 
 Подробно — в `PLAN.md`.

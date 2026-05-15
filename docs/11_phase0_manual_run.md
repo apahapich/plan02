@@ -34,10 +34,10 @@ flow `/start` работает корректно. Никакого реальн
 
 | Компонент | Версия |
 |---|---|
-| Python | 3.12+ |
+| Python | **3.12 (рекомендован)**; 3.14 может работать для smoke-test, но prod/Docker ориентирован на 3.12 |
 | PostgreSQL | 15+ |
 | Redis | 7+ (достаточно пустого экземпляра) |
-| poetry | любая актуальная |
+| poetry | любая актуальная (опционально — есть альтернатива через venv + pip) |
 
 Также нужны:
 - Telegram Bot Token, полученный через [@BotFather](https://t.me/BotFather).
@@ -81,6 +81,55 @@ LOG_FORMAT=text
 
 ```bash
 poetry install
+```
+
+### Вариант без Poetry: venv + pip
+
+Используй этот путь, если Poetry зависает, недоступен или конфликтует с окружением.
+Python 3.12 рекомендован; 3.14 работает для smoke-test.
+
+**Windows PowerShell:**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install `
+  "aiogram>=3.28,<4" `
+  "sqlalchemy[asyncio]>=2.0,<2.1" `
+  asyncpg alembic redis `
+  "pydantic>=2.0" pydantic-settings `
+  "apscheduler>=3.10" httpx loguru sentry-sdk
+```
+
+**Linux / macOS:**
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install \
+  "aiogram>=3.28,<4" \
+  "sqlalchemy[asyncio]>=2.0,<2.1" \
+  asyncpg alembic redis \
+  "pydantic>=2.0" pydantic-settings \
+  "apscheduler>=3.10" httpx loguru sentry-sdk
+```
+
+Для запуска тестов дополнительно установи dev-зависимости:
+
+```bash
+python -m pip install \
+  pytest pytest-asyncio pytest-cov \
+  ruff mypy factory-boy aiosqlite "testcontainers[postgres]"
+```
+
+После активации venv остальные команды (`alembic`, `python -m src.bot.main`) запускаются
+без префикса `poetry run`:
+
+```bash
+python -m alembic upgrade head
+python -m src.bot.main
 ```
 
 ### 2. Поднять PostgreSQL и Redis (если не запущены)
@@ -180,7 +229,7 @@ LIMIT 5;
 | `alembic.util.exc.CommandError: Can't locate revision` | Миграции не применены | `alembic upgrade head` |
 | `NotImplementedError: Webhook mode` | `TG_USE_WEBHOOK=true` в `.env` | Установи `TG_USE_WEBHOOK=false` |
 | Кнопки не отвечают | Callback-обработчики не реализованы | Это нормально на Фазе 0 |
-| `ModuleNotFoundError` | Зависимости не установлены | `poetry install` |
+| `ModuleNotFoundError` | Зависимости не установлены | `poetry install` или venv + pip (см. выше) |
 
 ---
 
