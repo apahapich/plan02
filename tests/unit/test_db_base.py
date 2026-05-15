@@ -24,7 +24,7 @@ class TestBase:
             assert Base.metadata.naming_convention[key] == value
 
     def test_metadata_tables_is_a_dict(self) -> None:
-        """``Base.metadata.tables`` is a name→Table mapping.
+        """``Base.metadata.tables`` is a name -> Table mapping.
 
         Phase 0.3 asserted this dict was empty. From phase 0.4 onward
         importing :mod:`src.core.models` registers concrete tables, so

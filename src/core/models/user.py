@@ -44,7 +44,8 @@ class User(Base):
         banned_by_id: Admin user id who applied the ban, if any.
         ban_reason: Free-form ban reason.
         subscription_until: Paid-subscription expiration, if any.
-        profile_views_count: How many times the profile was opened via ``/и``.
+        profile_views_count: How many times the profile was opened via the
+            profile-info command.
         referrer_id: Inviting user id (referral program).
         registered_at: Timestamp of the first contact.
         last_seen_at: Last activity timestamp (updated by middleware).

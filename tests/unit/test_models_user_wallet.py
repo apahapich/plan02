@@ -177,7 +177,7 @@ class TestWalletTable:
                 f"{name} must be NUMERIC, not {type(col.type).__name__}"
             )
             assert not isinstance(col.type, Float), (
-                f"{name} must never be Float — money lives in Decimal"
+                f"{name} must never be Float - money lives in Decimal"
             )
             assert col.type.precision == 20, (
                 f"{name} precision must be 20, got {col.type.precision}"

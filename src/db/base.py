@@ -5,7 +5,7 @@ here. The metadata is configured with an explicit ``naming_convention`` so
 that Alembic generates stable, predictable names for indexes, unique/check
 constraints, foreign keys, and primary keys across migrations.
 
-No ORM models live in this module — only the declarative base and metadata.
+No ORM models live in this module - only the declarative base and metadata.
 """
 
 from sqlalchemy import MetaData

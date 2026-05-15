@@ -3,7 +3,7 @@
 This module is intentionally minimal: it only provides the plumbing for
 building an async engine and a session factory based on the application
 :class:`~src.bot.config.Settings`. It does **not** open any connections
-at import time — the engine and session factory are constructed lazily
+at import time - the engine and session factory are constructed lazily
 on first use via :func:`get_engine` / :func:`get_session_factory`.
 
 Usage::

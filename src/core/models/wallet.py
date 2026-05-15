@@ -2,7 +2,7 @@
 
 The :class:`Wallet` model holds the USDT balance of a single user.
 There is a strict one-to-one mapping with :class:`~src.core.models.user.User`
-— the primary key of ``wallets`` is the user id itself.
+- the primary key of ``wallets`` is the user id itself.
 
 Money rules (see ``CLAUDE.md`` and ``docs/02_database_schema.md``):
     * Currency: USDT only.
