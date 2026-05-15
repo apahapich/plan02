@@ -122,7 +122,7 @@ class TestTelegramUserDataValidation:
 
 
 # ---------------------------------------------------------------------------
-# register_or_update_user — first-time registration
+# register_or_update_user - first-time registration
 # ---------------------------------------------------------------------------
 
 
@@ -165,7 +165,7 @@ class TestRegisterNewUser:
 
 
 # ---------------------------------------------------------------------------
-# register_or_update_user — idempotency / updates
+# register_or_update_user - idempotency / updates
 # ---------------------------------------------------------------------------
 
 

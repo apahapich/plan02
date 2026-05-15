@@ -32,22 +32,7 @@ from sqlalchemy import func
 from src.core.models import User, Wallet
 from src.core.repositories.user_repo import UserRepository
 from src.core.repositories.wallet_repo import WalletRepository
-
-
-def _normalize_username(value: str | None) -> str | None:
-    """Strip a single leading ``@`` and outer whitespace.
-
-    Mirrors the normalisation done inside
-    :class:`~src.core.repositories.user_repo.UserRepository` so that
-    updates to an existing user produce exactly the same on-disk form as
-    inserts. Returns ``None`` if the result is empty.
-    """
-    if value is None:
-        return None
-    cleaned = value.strip()
-    if cleaned.startswith("@"):
-        cleaned = cleaned[1:]
-    return cleaned or None
+from src.core.utils.usernames import normalize_username
 
 
 class TelegramUserData(BaseModel):
@@ -161,7 +146,7 @@ class UserService:
                 referrer_id=data.referrer_id,
             )
         else:
-            user.username = _normalize_username(data.username)
+            user.username = normalize_username(data.username)
             user.first_name = data.first_name
             user.last_name = data.last_name
             user.language_code = data.language_code
@@ -187,8 +172,8 @@ class UserService:
 
         Thin pass-through over :meth:`UserRepository.get_by_id`; kept on
         the service so that callers (future ``/start`` handler, profile
-        card, ``/и`` command) talk to a single layer and we can later
-        enrich the response (eager-load wallet, compute reputation
+        card, profile-info command) talk to a single layer and we can
+        later enrich the response (eager-load wallet, compute reputation
         stats) without touching every call site.
 
         Args:

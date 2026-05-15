@@ -29,7 +29,7 @@ from sqlalchemy.pool import StaticPool
 
 import src.core.models  # noqa: F401  # registers User/Wallet in Base.metadata
 from src.core.models import User
-from src.core.repositories.user_repo import UserRepository, _normalize_username
+from src.core.repositories.user_repo import UserRepository
 from src.db.base import Base
 
 
@@ -79,28 +79,6 @@ async def session(
 async def repo(session: AsyncSession) -> UserRepository:
     """Repository under test, bound to the per-test session."""
     return UserRepository(session)
-
-
-# ---------------------------------------------------------------------------
-# Pure helpers
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeUsername:
-    def test_strips_leading_at(self) -> None:
-        assert _normalize_username("@TestUser") == "TestUser"
-
-    def test_keeps_value_without_at(self) -> None:
-        assert _normalize_username("TestUser") == "TestUser"
-
-    def test_strips_surrounding_whitespace(self) -> None:
-        assert _normalize_username("  @alice  ") == "alice"
-
-    def test_only_strips_one_at(self) -> None:
-        assert _normalize_username("@@odd") == "@odd"
-
-    def test_empty_string(self) -> None:
-        assert _normalize_username("") == ""
 
 
 # ---------------------------------------------------------------------------

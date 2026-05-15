@@ -24,24 +24,7 @@ from sqlalchemy import func, select
 
 from src.core.models import User
 from src.core.repositories.base import BaseRepository
-
-
-def _normalize_username(username: str) -> str:
-    """Strip a single leading ``@`` from a Telegram username, if present.
-
-    Whitespace around the username is also removed because Telegram never
-    allows spaces in usernames, so trimming is safe and convenient.
-
-    Args:
-        username: Raw username as typed by a user or received from Telegram.
-
-    Returns:
-        The username without ``@`` and surrounding whitespace.
-    """
-    cleaned = username.strip()
-    if cleaned.startswith("@"):
-        cleaned = cleaned[1:]
-    return cleaned
+from src.core.utils.usernames import normalize_username
 
 
 class UserRepository(BaseRepository[User]):
@@ -68,7 +51,7 @@ class UserRepository(BaseRepository[User]):
         Returns:
             The matching :class:`User` or ``None``.
         """
-        normalized = _normalize_username(username)
+        normalized = normalize_username(username)
         if not normalized:
             return None
         stmt = select(User).where(func.lower(User.username) == normalized.lower())
@@ -104,10 +87,10 @@ class UserRepository(BaseRepository[User]):
         Returns:
             The freshly-inserted :class:`User` with server defaults applied.
         """
-        normalized_username = _normalize_username(username) if username else None
+        normalized_username = normalize_username(username)
         user = User(
             id=user_id,
-            username=normalized_username or None,
+            username=normalized_username,
             first_name=first_name,
             last_name=last_name,
             language_code=language_code,
