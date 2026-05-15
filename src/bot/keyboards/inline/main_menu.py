@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-# Button labels — Unicode escapes keep this file ASCII-only.
+# Button labels - Unicode escapes keep this file ASCII-only.
 _BTN_DEAL_CREATE = (
     "\U0001f4c4 \u0421\u043e\u0437\u0434\u0430\u0442\u044c"
     " \u0441\u0434\u0435\u043b\u043a\u0443"

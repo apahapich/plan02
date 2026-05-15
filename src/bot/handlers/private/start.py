@@ -7,7 +7,7 @@ from aiogram.filters import CommandStart
 from aiogram.types import Message
 
 from src.bot.keyboards.inline import main_menu_keyboard
-from src.bot.texts import START_WELCOME
+from src.bot.texts import QUICK_MENU_TITLE, START_WELCOME
 from src.core.models import User
 
 router = Router(name="private:start")
@@ -39,8 +39,9 @@ async def handle_start(
     else:
         user_id = "unknown"
 
+    text = f"{START_WELCOME.format(user_id=user_id)}\n\n{QUICK_MENU_TITLE}"
     await message.answer(
-        text=START_WELCOME.format(user_id=user_id),
+        text=text,
         reply_markup=main_menu_keyboard(),
     )
 

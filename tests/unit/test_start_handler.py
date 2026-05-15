@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from src.bot.handlers.private.start import handle_start
-from src.bot.texts import START_WELCOME
+from src.bot.texts import QUICK_MENU_TITLE, START_WELCOME
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -53,6 +53,13 @@ class TestHandleStart:
         call_kwargs: dict[str, Any] = message.answer.call_args.kwargs
         text: str = call_kwargs["text"]
         assert START_WELCOME.format(user_id=42)[:20] in text
+
+    async def test_answer_contains_quick_menu_title(self) -> None:
+        message = _make_fake_message(user_id=42)
+        await handle_start(message)
+
+        call_kwargs: dict[str, Any] = message.answer.call_args.kwargs
+        assert QUICK_MENU_TITLE in call_kwargs["text"]
 
     async def test_reply_markup_is_passed(self) -> None:
         message = _make_fake_message()
