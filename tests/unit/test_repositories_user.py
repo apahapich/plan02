@@ -395,6 +395,16 @@ class TestBaseRepositoryGeneric:
 
         assert ids == {1, 2, 3}
 
+    async def test_list_all_orders_by_primary_key(self, repo: UserRepository) -> None:
+        # Insert out of order; pagination must still surface them in PK order.
+        await repo.create_user(user_id=3, username="c")
+        await repo.create_user(user_id=1, username="a")
+        await repo.create_user(user_id=2, username="b")
+
+        rows = await repo.list_all(limit=10, offset=0)
+
+        assert [u.id for u in rows] == [1, 2, 3]
+
     async def test_list_all_respects_limit_and_offset(self, repo: UserRepository) -> None:
         for i in range(1, 6):
             await repo.create_user(user_id=i, username=f"u{i}")
@@ -402,9 +412,8 @@ class TestBaseRepositoryGeneric:
         page1 = await repo.list_all(limit=2, offset=0)
         page2 = await repo.list_all(limit=2, offset=2)
 
-        assert len(page1) == 2
-        assert len(page2) == 2
-        assert {u.id for u in page1}.isdisjoint({u.id for u in page2})
+        assert [u.id for u in page1] == [1, 2]
+        assert [u.id for u in page2] == [3, 4]
 
     async def test_add_and_delete_via_base_methods(
         self,

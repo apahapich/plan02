@@ -146,19 +146,29 @@ class BaseRepository(Generic[ModelT]):
         await self.session.refresh(instance)
 
     async def list_all(self, limit: int = 100, offset: int = 0) -> list[ModelT]:
-        """Return a page of rows ordered by SQLAlchemy default.
+        """Return a page of rows ordered by the model's primary key.
+
+        Results are sorted by every column of the primary key (in declaration
+        order) so that pagination via ``limit`` / ``offset`` is deterministic
+        across calls. Without an explicit ``ORDER BY``, PostgreSQL and other
+        engines are free to return rows in any order, which can produce
+        overlapping or missing pages.
 
         This is intentionally simple and is meant for admin/debug paths.
         Production listings should use a dedicated, filterable method on a
-        concrete repository.
+        concrete repository with its own ordering.
 
         Args:
             limit: Maximum number of rows to return. Must be >= 0.
             offset: Number of rows to skip. Must be >= 0.
 
         Returns:
-            A list (possibly empty) of ORM instances.
+            A list (possibly empty) of ORM instances, ordered by primary key.
         """
-        stmt = select(self.model).limit(limit).offset(offset)
+        stmt = select(self.model)
+        pk_columns = self.model.__mapper__.primary_key
+        if pk_columns:
+            stmt = stmt.order_by(*pk_columns)
+        stmt = stmt.limit(limit).offset(offset)
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
