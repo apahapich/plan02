@@ -19,7 +19,6 @@ lightweight context manager that yields a session from the test factory.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -174,7 +173,7 @@ class TestStartFlow:
         patched_middleware: tuple[UserRegisterMiddleware, async_sessionmaker[AsyncSession]],
     ) -> None:
         """Middleware registers the user; handler replies with text + keyboard."""
-        middleware, factory = patched_middleware
+        middleware, _ = patched_middleware
 
         tg_user = FakeAiogramUser(
             id=100500,
@@ -205,7 +204,7 @@ class TestStartFlow:
         patched_middleware: tuple[UserRegisterMiddleware, async_sessionmaker[AsyncSession]],
     ) -> None:
         """Middleware populates ``current_user``, ``current_wallet``, and flags."""
-        middleware, factory = patched_middleware
+        middleware, _ = patched_middleware
 
         tg_user = FakeAiogramUser(
             id=200600,
@@ -292,3 +291,11 @@ class TestStartFlow:
         assert captured["user_registration"].is_new_user is False
         assert captured["user_registration"].is_new_wallet is False
         assert captured["current_user"].id == tg_user.id
+
+        # confirm at the DB level: exactly one user row and one wallet row
+        async with factory() as new_session:
+            users = await UserRepository(new_session).list_all(limit=100)
+            wallets = await WalletRepository(new_session).list_all(limit=100)
+
+        assert [u.id for u in users] == [tg_user.id]
+        assert [w.user_id for w in wallets] == [tg_user.id]
