@@ -23,6 +23,13 @@ class TestBase:
         for key, value in NAMING_CONVENTION.items():
             assert Base.metadata.naming_convention[key] == value
 
-    def test_metadata_starts_empty(self) -> None:
-        """Phase 0.3: no models are registered yet."""
-        assert Base.metadata.tables == {}
+    def test_metadata_tables_is_a_dict(self) -> None:
+        """``Base.metadata.tables`` is a name→Table mapping.
+
+        Phase 0.3 asserted this dict was empty. From phase 0.4 onward
+        importing :mod:`src.core.models` registers concrete tables, so
+        the only invariant the base alone owns is the shape of the
+        container itself. Per-table assertions live in the model tests
+        (e.g. ``tests/unit/test_models_user_wallet.py``).
+        """
+        assert isinstance(Base.metadata.tables, dict)

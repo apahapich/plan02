@@ -4,11 +4,14 @@ The real database URL is loaded from :class:`src.bot.config.Settings`
 (not from ``alembic.ini``). ``target_metadata`` is bound to
 :attr:`src.db.base.Base.metadata`.
 
-TODO(0.4): when the first ORM models appear (``users``, ``wallets`` and
-later ``deals``, ``transactions``, ...), import the ``src.core.models``
-package here *before* :func:`run_migrations_online` / ``run_migrations_offline``
-are called, so that ``alembic revision --autogenerate`` can see all
-mapped tables. Until then ``Base.metadata`` is intentionally empty.
+Phase 0.4: ``users`` and ``wallets`` are now registered. They are pulled
+in by importing :mod:`src.core.models` below, which is the single place
+that aggregates every ORM model in the project.
+
+TODO: as new ORM models are added in later phases (``deals``,
+``transactions``, ``reputation_entries``, ...), add them to
+``src/core/models/__init__.py``. They will be picked up here
+automatically without touching this file again.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import src.core.models  # noqa: F401  # registers User, Wallet in Base.metadata
 from src.bot.config import get_settings
 from src.db.base import Base
 
