@@ -40,6 +40,14 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "A", "C4", "T20"]
 
+[tool.ruff.lint.per-file-ignores]
+# S101: assert is the standard pytest mechanism.
+# S105/S106: tests legitimately use throwaway secrets/passwords as fixtures.
+"tests/**" = ["S101", "S105", "S106"]
+# S104: tg_webhook_host = "0.0.0.0" is an intentional bind host for
+# containers/webhook setups; the value is overridable via env.
+"src/bot/config.py" = ["S104"]
+
 [tool.ruff.format]
 quote-style = "double"
 
