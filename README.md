@@ -63,6 +63,11 @@ poetry run python -m src.bot.main
 - [ ] **Фаза 6** — полировка.
 - [ ] **Фаза 7** — прод-деплой.
 
+## Phase 0 manual run
+
+Инструкция по ручному запуску и чеклист проверки `/start` — в
+[`docs/11_phase0_manual_run.md`](docs/11_phase0_manual_run.md).
+
 ## Лицензия
 
 Проприетарная. Все права защищены.
