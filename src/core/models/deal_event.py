@@ -17,6 +17,14 @@ Cross-dialect notes (kept in sync with ``CLAUDE.md``):
   as ``JSONB`` (efficient queries, indexes, operators); on SQLite it
   falls back to ``TEXT`` with JSON serialization, which keeps
   ``Base.metadata.create_all`` happy in the test-suite.
+* ``id`` is declared as ``BigInteger().with_variant(Integer(),
+  "sqlite")``. PostgreSQL keeps the ``BIGSERIAL`` semantics expected
+  by ``docs/02_database_schema.md``; SQLite needs ``INTEGER PRIMARY
+  KEY`` (the rowid alias) for autoincrement to actually fire, since
+  ``BIGINT PRIMARY KEY`` is not promoted to a rowid alias and would
+  raise ``NOT NULL constraint failed`` on insert in the test-suite.
+  The Alembic migration uses ``BigInteger`` unconditionally (it only
+  targets PostgreSQL).
 """
 
 from __future__ import annotations
@@ -31,6 +39,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Text,
     Uuid,
 )
@@ -71,7 +80,7 @@ class DealEvent(Base):
     __tablename__ = "deal_events"
 
     id: Mapped[int] = mapped_column(
-        BigInteger,
+        BigInteger().with_variant(Integer(), "sqlite"),
         primary_key=True,
         autoincrement=True,
     )
