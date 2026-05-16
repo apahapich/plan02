@@ -431,19 +431,19 @@ class TestSetTerms:
             service.set_terms(draft, "")
 
     def test_strips_then_checks_minimum(self, service: DealService) -> None:
-        """A 19-char body padded with whitespace is still rejected."""
+        """A 29-char body padded with whitespace is still rejected."""
         draft = service.start_creation(_CREATOR_ID)
-        nineteen = "x" * 19
+        twenty_nine = "x" * 29
         with pytest.raises(DealValidationError):
-            service.set_terms(draft, f"   {nineteen}   ")
+            service.set_terms(draft, f"   {twenty_nine}   ")
 
     def test_accepts_exactly_minimum_length(self, service: DealService) -> None:
         draft = service.start_creation(_CREATOR_ID)
-        twenty = "x" * 20
+        thirty = "x" * 30
 
-        updated = service.set_terms(draft, twenty)
+        updated = service.set_terms(draft, thirty)
 
-        assert updated.terms == twenty
+        assert updated.terms == thirty
 
     def test_rejects_too_long_terms(self, service: DealService) -> None:
         draft = service.start_creation(_CREATOR_ID)
@@ -614,6 +614,10 @@ class TestFinalizeHappyPath:
         url_safe_chars = set(string.ascii_letters + string.digits + "-_")
         assert all(ch in url_safe_chars for ch in token)
         assert re.fullmatch(r"[A-Za-z0-9_-]+", token) is not None
+        # 32 random bytes encode to ~43 chars; we only assert a lower
+        # bound so the test does not depend on base64url padding
+        # behaviour across Python versions.
+        assert len(token) >= 40
 
     async def test_deeplink_tokens_are_unique_across_calls(
         self,

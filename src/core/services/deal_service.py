@@ -45,8 +45,13 @@ from src.core.exceptions import DealDraftIncompleteError, DealValidationError
 from src.core.models import Deal, DealCreatorRole, DealEvent
 from src.core.repositories.deal_repo import DealRepository
 
-_MIN_TERMS_LENGTH = 20
-"""Minimum length of the terms text after stripping surrounding whitespace."""
+_MIN_TERMS_LENGTH = 30
+"""Minimum length of the terms text after stripping surrounding whitespace.
+
+Matches ``docs/03_deal_wizard.md`` step 4/6, which mandates a 30-char
+minimum so the empty / barely-filled-in template cannot be passed off
+as real terms.
+"""
 
 _MAX_TERMS_LENGTH = 4000
 """Maximum length of the terms text after stripping surrounding whitespace."""
@@ -72,11 +77,14 @@ _ALLOWED_COMMISSION_SHARES: tuple[Decimal, ...] = (
 _COMMISSION_SHARE_QUANTUM = Decimal("0.01")
 """Quantum used to normalise ``creator_commission_share`` to 2 decimals."""
 
-_DEEPLINK_TOKEN_NBYTES = 16
+_DEEPLINK_TOKEN_NBYTES = 32
 """Number of random bytes fed to :func:`secrets.token_urlsafe`.
 
-16 bytes (128 bits) is enough to make collisions practically impossible
-while keeping the resulting URL-safe token compact (~22 chars).
+Matches ``docs/03_deal_wizard.md`` step 5, which prescribes
+``secrets.token_urlsafe(32)``. 32 bytes (~256 bits of entropy) make the
+token infeasible to guess; the resulting URL-safe string is longer than
+the previous 16-byte variant (~43 chars instead of ~22), which is fine
+for a Telegram deeplink and worth the extra security margin.
 """
 
 
@@ -365,7 +373,7 @@ class DealService:
 
         Raises:
             DealValidationError: If ``terms`` is not a string, is
-                shorter than 20 characters after stripping, or longer
+                shorter than 30 characters after stripping, or longer
                 than 4000 characters.
         """
         if not isinstance(terms, str):
@@ -469,9 +477,10 @@ class DealService:
 
         Uses :func:`secrets.token_urlsafe` (cryptographically secure,
         sourced from the OS RNG) instead of ``random.random``, and
-        encodes 16 random bytes (~128 bits) so the token is short
-        enough to embed in a Telegram deeplink while still being
-        infeasible to guess. The token never includes the user id - it
-        must stay opaque to the partner who clicks the link.
+        encodes 32 random bytes (~256 bits of entropy) per
+        ``docs/03_deal_wizard.md``. The resulting token is longer than
+        a 16-byte variant but well within Telegram's deeplink limits.
+        The token never includes the user id - it must stay opaque to
+        the partner who clicks the link.
         """
         return secrets.token_urlsafe(_DEEPLINK_TOKEN_NBYTES)
