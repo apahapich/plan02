@@ -1,9 +1,10 @@
-"""Business logic for the deal-creation flow.
+"""Business logic for the deal-creation and acceptance flow.
 
 The :class:`DealService` implements steps 1-5 of the wizard described in
 ``docs/03_deal_wizard.md`` (role / amount / commission share / terms /
-finalise) without any knowledge of aiogram, FSM storage, or the
-underlying transport. The Telegram-facing handlers and FSM states
+finalise) and the "partner clicks the deeplink and accepts" branch of
+the same document. It does so without any knowledge of aiogram, FSM
+storage, or the underlying transport - the Telegram-facing handlers
 introduced in a later subtask call into this service exactly the same
 way a future web admin or a CLI script would.
 
@@ -18,8 +19,9 @@ Boundary rules (mirrored from
   :class:`AsyncSession`.
 * The service never commits / rollbacks / closes - the caller's unit
   of work owns the transaction boundary. Tests rely on this property to
-  verify that ``rollback`` after :meth:`finalize_creation` undoes both
-  the deal row and its ``created`` event.
+  verify that ``rollback`` after :meth:`finalize_creation` or
+  :meth:`accept_deeplink` undoes the deal mutation and its event row
+  together.
 * The service never writes raw SQL - the repository is the only layer
   allowed to express SQL.
 
@@ -41,8 +43,13 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from src.core.exceptions import DealDraftIncompleteError, DealValidationError
-from src.core.models import Deal, DealCreatorRole, DealEvent
+from src.core.exceptions import (
+    DealAcceptanceError,
+    DealDraftIncompleteError,
+    DealNotFoundError,
+    DealValidationError,
+)
+from src.core.models import Deal, DealCreatorRole, DealEvent, DealStatus
 from src.core.repositories.deal_repo import DealRepository
 
 _MIN_TERMS_LENGTH = 30
@@ -144,6 +151,24 @@ class FinalizeDealResult:
     deal: Deal
     event: DealEvent
     deeplink_token: str
+
+
+@dataclass(slots=True)
+class AcceptDealResult:
+    """Outcome of :meth:`DealService.accept_deeplink`.
+
+    Attributes:
+        deal: The deal after the acceptance, refreshed so the new
+            ``status`` (``accepted``), ``partner_id`` and
+            ``accepted_at`` are visible on the returned instance.
+        event: The matching ``partner_joined`` row in
+            :class:`~src.core.models.deal_event.DealEvent`. The event
+            row is created in the same unit of work as the status
+            change, so a caller-level rollback removes both atomically.
+    """
+
+    deal: Deal
+    event: DealEvent
 
 
 class DealService:
@@ -470,6 +495,121 @@ class DealService:
             event=event,
             deeplink_token=deeplink_token,
         )
+
+    async def accept_deeplink(
+        self,
+        token: str,
+        partner_id: int,
+        *,
+        now: datetime | None = None,
+    ) -> AcceptDealResult:
+        """Accept a ``pending_partner`` deal on behalf of ``partner_id``.
+
+        Implements the "partner clicks the deeplink and confirms"
+        branch of ``docs/03_deal_wizard.md``. The method enforces every
+        precondition the wizard prescribes before mutating any rows:
+
+        * The token must be a non-empty string after stripping
+          whitespace.
+        * ``partner_id`` must be a strictly positive ``int`` (``bool``
+          is rejected because ``bool`` is technically an ``int`` in
+          Python and would otherwise pass the type check).
+        * A deal must exist for the token, and not be soft-deleted.
+        * The deal must currently be in
+          :class:`~src.core.models.deal.DealStatus.PENDING_PARTNER` and
+          not yet have a partner assigned (``partner_id IS NULL``).
+        * The would-be partner must not be the deal's own creator.
+        * The deal must not have expired by ``now`` (default:
+          :func:`datetime.now(UTC) <datetime.datetime.now>`).
+
+        Once every check passes, the deal is moved to ``accepted`` via
+        :meth:`DealRepository.mark_accepted` and a ``partner_joined``
+        event is appended. The service does **not** commit; the
+        caller's unit of work owns the transaction boundary so a
+        rollback after this method undoes both the status change and
+        the event row.
+
+        SQLite quirk: ``Deal.expires_at`` is declared with
+        ``timezone=True``, but SQLite stores ``DateTime`` values as
+        naive strings, so :attr:`Deal.expires_at` may come back without
+        ``tzinfo`` in tests. When that happens, we re-attach ``UTC`` to
+        the value before comparing it against the (always tz-aware)
+        ``now`` to avoid a ``TypeError`` from comparing naive and
+        aware datetimes. PostgreSQL returns tz-aware values and is
+        unaffected.
+
+        Args:
+            token: The unique deeplink token, as it appears in
+                ``/start deal_<token>``. Leading and trailing
+                whitespace is stripped before lookup.
+            partner_id: Telegram user id of the user who clicked the
+                deeplink.
+            now: Reference timestamp for the expiration check. Defaults
+                to :func:`datetime.now(UTC) <datetime.datetime.now>`.
+                Passing an explicit value lets tests pin the wall clock
+                without monkey-patching :mod:`datetime`.
+
+        Returns:
+            An :class:`AcceptDealResult` with the now-``accepted`` deal
+            and the matching ``partner_joined`` event.
+
+        Raises:
+            DealValidationError: If ``token`` is empty after stripping
+                or ``partner_id`` is not a strictly positive ``int``.
+            DealNotFoundError: If no deal exists for ``token``.
+            DealAcceptanceError: If the deal cannot be accepted because
+                of its state (soft-deleted, wrong status, already has a
+                partner), because ``partner_id`` is the creator, or
+                because the deal has already expired.
+        """
+        if not isinstance(token, str):
+            raise DealValidationError("token must be a string")
+        token = token.strip()
+        if not token:
+            raise DealValidationError("token must not be empty")
+
+        if not isinstance(partner_id, int) or isinstance(partner_id, bool):
+            raise DealValidationError("partner_id must be an int")
+        if partner_id <= 0:
+            raise DealValidationError("partner_id must be a positive integer")
+
+        deal = await self._deal_repo.get_by_deeplink_token(token)
+        if deal is None:
+            raise DealNotFoundError("deal with the given deeplink token was not found")
+
+        if deal.is_deleted:
+            raise DealAcceptanceError("deal has been deleted and cannot be accepted")
+        if deal.status != DealStatus.PENDING_PARTNER:
+            raise DealAcceptanceError("deal is not waiting for a partner and cannot be accepted")
+        if deal.partner_id is not None:
+            raise DealAcceptanceError("deal already has a partner")
+        if partner_id == deal.creator_id:
+            raise DealAcceptanceError("creator cannot accept their own deal")
+
+        reference_now = now if now is not None else datetime.now(UTC)
+        expires_at = deal.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if expires_at <= reference_now:
+            raise DealAcceptanceError("deal has expired and cannot be accepted")
+
+        updated_deal = await self._deal_repo.mark_accepted(deal.id, partner_id)
+        if updated_deal is None:
+            raise DealNotFoundError("deal disappeared between lookup and acceptance")
+
+        payload: dict[str, Any] = {
+            "partner_id": partner_id,
+            "old_status": DealStatus.PENDING_PARTNER.value,
+            "new_status": DealStatus.ACCEPTED.value,
+        }
+        event = await self._deal_repo.add_event(
+            deal_id=updated_deal.id,
+            event_type="partner_joined",
+            actor_id=partner_id,
+            payload=payload,
+        )
+
+        return AcceptDealResult(deal=updated_deal, event=event)
 
     @staticmethod
     def _generate_deeplink_token() -> str:

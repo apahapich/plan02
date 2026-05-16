@@ -8,6 +8,7 @@ the only layer below.
 """
 
 from src.core.services.deal_service import (
+    AcceptDealResult,
     DealDraftData,
     DealService,
     FinalizeDealResult,
@@ -19,6 +20,7 @@ from src.core.services.user_service import (
 )
 
 __all__ = [
+    "AcceptDealResult",
     "DealDraftData",
     "DealService",
     "FinalizeDealResult",

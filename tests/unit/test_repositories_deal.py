@@ -273,6 +273,93 @@ class TestSetPartner:
 
 
 # ---------------------------------------------------------------------------
+# mark_accepted
+# ---------------------------------------------------------------------------
+
+
+class TestMarkAccepted:
+    async def test_sets_partner_status_and_accepted_at(
+        self,
+        repo: DealRepository,
+        user_repo: UserRepository,
+    ) -> None:
+        deal = await _make_deal(repo, user_repo, creator_id=1001)
+        await _make_user(user_repo, 2002)
+
+        accepted = await repo.mark_accepted(deal.id, partner_id=2002)
+
+        assert accepted is not None
+        assert accepted.partner_id == 2002
+        assert accepted.status == DealStatus.ACCEPTED
+        assert accepted.accepted_at is not None
+
+    async def test_overrides_previous_pending_status(
+        self,
+        repo: DealRepository,
+        user_repo: UserRepository,
+    ) -> None:
+        deal = await _make_deal(repo, user_repo, creator_id=1001)
+        await _make_user(user_repo, 2002)
+        assert deal.status == DealStatus.PENDING_PARTNER
+
+        accepted = await repo.mark_accepted(deal.id, partner_id=2002)
+
+        assert accepted is not None
+        assert accepted.status == DealStatus.ACCEPTED
+
+    async def test_returns_none_when_deal_missing(
+        self,
+        repo: DealRepository,
+    ) -> None:
+        assert await repo.mark_accepted(uuid.uuid4(), partner_id=2002) is None
+
+    async def test_does_not_commit_automatically(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """Like every repository method, ``mark_accepted`` must not commit.
+
+        We commit the prerequisites (creator user, partner user, deal) in
+        a first session, call ``mark_accepted`` in a second session, roll
+        that session back, and then verify from a third session that the
+        deal is still in ``pending_partner`` without a partner.
+        """
+        async with session_factory() as s:
+            user_repo = UserRepository(s)
+            await user_repo.create_user(user_id=1001, username="creator")
+            await user_repo.create_user(user_id=2002, username="partner")
+            deal_repo = DealRepository(s)
+            deal = await deal_repo.create_deal(
+                creator_id=1001,
+                creator_role=DealCreatorRole.BUYER,
+                amount_usdt=Decimal("10.00"),
+                commission_pct=Decimal("3.00"),
+                creator_commission_share=Decimal("50.00"),
+                terms="Default test terms long enough to be plausible.",
+                deeplink_token=_token(),
+                expires_at=_utcnow() + timedelta(minutes=15),
+            )
+            deal_id = deal.id
+            await s.commit()
+
+        async with session_factory() as s:
+            deal_repo = DealRepository(s)
+            accepted = await deal_repo.mark_accepted(deal_id, partner_id=2002)
+            assert accepted is not None
+            assert accepted.status == DealStatus.ACCEPTED
+            assert accepted.partner_id == 2002
+            await s.rollback()
+
+        async with session_factory() as s2:
+            deal_repo2 = DealRepository(s2)
+            fresh = await deal_repo2.get_by_id(deal_id)
+            assert fresh is not None
+            assert fresh.status == DealStatus.PENDING_PARTNER
+            assert fresh.partner_id is None
+            assert fresh.accepted_at is None
+
+
+# ---------------------------------------------------------------------------
 # update_status
 # ---------------------------------------------------------------------------
 

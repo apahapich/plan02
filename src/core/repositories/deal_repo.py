@@ -153,6 +153,41 @@ class DealRepository(BaseRepository[Deal]):
         await self.session.refresh(deal)
         return deal
 
+    async def mark_accepted(
+        self,
+        deal_id: uuid.UUID,
+        partner_id: int,
+    ) -> Deal | None:
+        """Assign the partner, move to ``accepted`` and stamp ``accepted_at``.
+
+        This is the persistence-side counterpart of the partner
+        accepting the deeplink. The repository is intentionally
+        side-effect-only - all preconditions
+        (deal in ``pending_partner``, partner is not the creator, the
+        deal has not expired, ...) are enforced by
+        :meth:`~src.core.services.deal_service.DealService.accept_deeplink`
+        before this method is called.
+
+        Args:
+            deal_id: UUID of the deal being accepted.
+            partner_id: Telegram user id of the user who clicked the
+                deeplink and accepted the deal.
+
+        Returns:
+            The updated :class:`Deal` with ``partner_id``, ``status``
+            and ``accepted_at`` populated, or ``None`` if no such deal
+            exists.
+        """
+        deal = await self.session.get(Deal, deal_id)
+        if deal is None:
+            return None
+        deal.partner_id = partner_id
+        deal.status = DealStatus.ACCEPTED
+        deal.accepted_at = func.now()  # type: ignore[assignment]
+        await self.session.flush()
+        await self.session.refresh(deal)
+        return deal
+
     async def update_status(
         self,
         deal_id: uuid.UUID,

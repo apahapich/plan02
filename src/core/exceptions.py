@@ -18,6 +18,14 @@ Hierarchy:
   :class:`DealValidationError` because it is, conceptually, a special
   case of "invalid input": the user has not provided every required
   field yet.
+* :class:`DealNotFoundError` - a deal lookup by deeplink token (or any
+  other domain-level identifier) did not find a row. Distinct from
+  :class:`DealValidationError` because the input itself was well-formed
+  - the deal just does not exist (or never existed).
+* :class:`DealAcceptanceError` - a deal exists but cannot be accepted
+  by the prospective partner because of its state (already accepted,
+  cancelled, expired, soft-deleted, ...) or because the would-be partner
+  is the deal's own creator.
 
 Conventions:
 
@@ -61,4 +69,31 @@ class DealDraftIncompleteError(DealValidationError):
     share, or terms set. This is a subclass of
     :class:`DealValidationError` so that callers that already handle
     the broader "invalid deal input" error keep working.
+    """
+
+
+class DealNotFoundError(DomainError):
+    """A deal lookup did not find the requested row.
+
+    Raised from
+    :meth:`~src.core.services.deal_service.DealService.accept_deeplink`
+    when the deeplink token does not match any existing deal. The token
+    itself was well-formed (non-empty string), so this is distinct from
+    :class:`DealValidationError`. Handlers translate this into a generic
+    "deal not found" message without leaking whether the token was ever
+    valid.
+    """
+
+
+class DealAcceptanceError(DomainError):
+    """A deal exists but cannot be accepted by the would-be partner.
+
+    Raised from
+    :meth:`~src.core.services.deal_service.DealService.accept_deeplink`
+    when the deal is not in the ``pending_partner`` state (already
+    accepted by someone else, cancelled, expired, completed, disputed),
+    has been soft-deleted, has already expired by the wall-clock, or
+    when the user clicking the deeplink is the deal's own creator. The
+    message is safe to surface to the user via a translated string at
+    the handler level.
     """
