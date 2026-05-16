@@ -636,8 +636,19 @@ async def handle_deal_confirm(
     1. Hydrate the draft from FSM storage.
     2. Build a :class:`DealService` against ``db_session``.
     3. Call :meth:`DealService.finalize_creation`.
-    4. Clear FSM state.
-    5. Reply with :data:`DEAL_CREATED` populated with the deal id and
+    4. ``await db_session.commit()`` -- explicitly persist the deal
+       *before* anything user-visible happens. The wrapping
+       :class:`UserRegisterMiddleware` will commit again at the end
+       of the dispatch cycle, but waiting for that point would mean
+       handing the user a deeplink to a deal that does not yet exist
+       in the database (and would never exist if the deferred commit
+       failed). Committing here keeps the contract "if the user sees
+       :data:`DEAL_CREATED`, the deal row is durable" intact. If
+       :meth:`AsyncSession.commit` raises, the exception propagates
+       out of the handler so the middleware rolls the session back
+       and FSM stays on the preview step, letting the user retry.
+    5. Clear FSM state.
+    6. Reply with :data:`DEAL_CREATED` populated with the deal id and
        the ``/start deal_<token>`` deeplink.
 
     Args:
@@ -683,6 +694,8 @@ async def handle_deal_confirm(
         await _edit_or_answer(callback, text=DEAL_ERROR_INCOMPLETE)
         await callback.answer()
         return
+
+    await db_session.commit()
 
     await state.clear()
 

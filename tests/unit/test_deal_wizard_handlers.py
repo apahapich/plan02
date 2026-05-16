@@ -204,8 +204,16 @@ def stub_service(monkeypatch: pytest.MonkeyPatch) -> _StubDealService:
 
 @pytest.fixture()
 def fake_db_session() -> MagicMock:
-    """Return a sentinel object standing in for the SQLAlchemy session."""
-    return MagicMock(name="db_session")
+    """Return a sentinel object standing in for the SQLAlchemy session.
+
+    ``commit`` is exposed as an :class:`AsyncMock` so tests can both
+    ``await`` it (as the handler does) and assert call counts /
+    inject side effects (e.g. ``side_effect=RuntimeError(...)`` to
+    simulate a database failure).
+    """
+    session = MagicMock(name="db_session")
+    session.commit = AsyncMock()
+    return session
 
 
 # ---------------------------------------------------------------------------
@@ -970,3 +978,77 @@ class TestHandleDealConfirm:
         )
 
         callback.answer.assert_awaited_once()
+
+    async def test_confirm_commits_before_clearing_state_and_sending_created(
+        self,
+        stub_service: _StubDealService,
+        fake_db_session: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The session is committed; only afterwards is FSM cleared
+        and ``DEAL_CREATED`` sent.
+
+        Asserts the contract added in the bug-fix: if the user sees
+        the deeplink, the deal row must already be durable, so commit
+        has to fire after :meth:`finalize_creation` and before any
+        user-visible reply.
+        """
+        monkeypatch.setattr(
+            wizard.get_settings(),
+            "tg_bot_username",
+            "test_bot",
+            raising=False,
+        )
+        stub_service.finalize_creation.return_value = (
+            self._stub_finalize_result()
+        )
+        callback = _make_fake_callback(DEAL_CONFIRM)
+        state = self._seed_preview_state()
+
+        await wizard.handle_deal_confirm(
+            callback, state=state, db_session=fake_db_session
+        )
+
+        fake_db_session.commit.assert_awaited_once()
+        assert await state.get_state() is None
+        assert await state.get_data() == {}
+        callback.message.edit_text.assert_awaited_once()
+
+    async def test_confirm_commit_failure_propagates_and_keeps_state(
+        self,
+        stub_service: _StubDealService,
+        fake_db_session: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If ``commit`` raises, FSM stays put and no deeplink is sent.
+
+        The middleware's surrounding ``try/except`` then issues a
+        rollback, so the user keeps a recoverable preview screen
+        rather than receiving a link to a deal that does not exist.
+        """
+        monkeypatch.setattr(
+            wizard.get_settings(),
+            "tg_bot_username",
+            "test_bot",
+            raising=False,
+        )
+        stub_service.finalize_creation.return_value = (
+            self._stub_finalize_result()
+        )
+        fake_db_session.commit.side_effect = RuntimeError("db down")
+        callback = _make_fake_callback(DEAL_CONFIRM)
+        state = self._seed_preview_state()
+
+        with pytest.raises(RuntimeError, match="db down"):
+            await wizard.handle_deal_confirm(
+                callback, state=state, db_session=fake_db_session
+            )
+
+        # FSM must still be on the preview step with the original draft.
+        assert await state.get_state() == DealCreation.preview.state
+        data = await state.get_data()
+        assert data["creator_id"] == 100
+        assert data["terms"].startswith("Detailed agreed")
+        # No DEAL_CREATED reply was sent and the callback was not answered.
+        callback.message.edit_text.assert_not_awaited()
+        callback.answer.assert_not_awaited()
