@@ -9,6 +9,9 @@ Covers:
   ``deal_id``, ``deeplink``, ``expires_minutes``.
 * The error strings have no leftover format placeholders that a future
   handler might accidentally try to ``str.format`` against.
+* ``src.bot.texts`` re-exports every wizard constant at the package level
+  so handlers may ``from src.bot.texts import DEAL_PREVIEW`` directly
+  without poking the language-specific submodule.
 
 Tests stay ASCII-only by asserting on placeholder mechanics and on
 length / format-roundtrip behaviour rather than on Cyrillic substrings.
@@ -212,3 +215,109 @@ class TestAllExport:
         exported = set(ru_texts.__all__)
         for name in _REQUIRED_NAMES:
             assert name in exported, f"{name} missing from ru.__all__"
+
+
+# ---------------------------------------------------------------------------
+# Package-level re-exports
+# ---------------------------------------------------------------------------
+
+
+class TestPackageLevelReExport:
+    """``src.bot.texts`` must re-export every wizard text constant.
+
+    Future handlers should be able to write ``from src.bot.texts import
+    DEAL_PREVIEW`` without poking the language-specific submodule
+    directly. The package keeps the existing ``START_WELCOME`` /
+    ``QUICK_MENU_TITLE`` re-exports intact at the same time.
+    """
+
+    def test_all_required_names_present_on_package(self) -> None:
+        from src.bot import texts as texts_pkg
+
+        for name in _REQUIRED_NAMES:
+            assert hasattr(texts_pkg, name), (
+                f"{name} missing from src.bot.texts package-level re-exports"
+            )
+
+    def test_package_values_match_ru_values(self) -> None:
+        """Re-exports must equal the originals defined in ``ru``."""
+        from src.bot import texts as texts_pkg
+
+        for name in _REQUIRED_NAMES:
+            assert getattr(texts_pkg, name) == getattr(ru_texts, name), (
+                f"src.bot.texts.{name} diverged from src.bot.texts.ru.{name}"
+            )
+
+    def test_legacy_exports_preserved(self) -> None:
+        """The pre-existing ``START_WELCOME`` / ``QUICK_MENU_TITLE`` survive."""
+        from src.bot import texts as texts_pkg
+
+        assert hasattr(texts_pkg, "START_WELCOME")
+        assert hasattr(texts_pkg, "QUICK_MENU_TITLE")
+        assert texts_pkg.START_WELCOME == ru_texts.START_WELCOME
+        assert texts_pkg.QUICK_MENU_TITLE == ru_texts.QUICK_MENU_TITLE
+
+    def test_all_required_names_in_package_dunder_all(self) -> None:
+        """The package ``__all__`` lists every wizard constant plus legacy."""
+        from src.bot import texts as texts_pkg
+
+        assert hasattr(texts_pkg, "__all__")
+        exported = set(texts_pkg.__all__)
+        for name in _REQUIRED_NAMES:
+            assert name in exported, (
+                f"{name} missing from src.bot.texts.__all__"
+            )
+        assert "START_WELCOME" in exported
+        assert "QUICK_MENU_TITLE" in exported
+
+    def test_direct_from_import_works(self) -> None:
+        """``from src.bot.texts import DEAL_PREVIEW`` (etc.) succeeds."""
+        from src.bot.texts import (
+            DEAL_CANCELLED as pkg_cancelled,
+        )
+        from src.bot.texts import (
+            DEAL_CREATED as pkg_created,
+        )
+        from src.bot.texts import (
+            DEAL_ERROR_GENERIC as pkg_err_generic,
+        )
+        from src.bot.texts import (
+            DEAL_ERROR_INCOMPLETE as pkg_err_incomplete,
+        )
+        from src.bot.texts import (
+            DEAL_ERROR_INVALID_AMOUNT as pkg_err_amount,
+        )
+        from src.bot.texts import (
+            DEAL_ERROR_INVALID_TERMS as pkg_err_terms,
+        )
+        from src.bot.texts import (
+            DEAL_PREVIEW as pkg_preview,
+        )
+        from src.bot.texts import (
+            DEAL_STEP_AMOUNT as pkg_step_amount,
+        )
+        from src.bot.texts import (
+            DEAL_STEP_COMMISSION as pkg_step_commission,
+        )
+        from src.bot.texts import (
+            DEAL_STEP_ROLE as pkg_step_role,
+        )
+        from src.bot.texts import (
+            DEAL_STEP_TERMS as pkg_step_terms,
+        )
+
+        for value in (
+            pkg_cancelled,
+            pkg_created,
+            pkg_err_generic,
+            pkg_err_incomplete,
+            pkg_err_amount,
+            pkg_err_terms,
+            pkg_preview,
+            pkg_step_amount,
+            pkg_step_commission,
+            pkg_step_role,
+            pkg_step_terms,
+        ):
+            assert isinstance(value, str)
+            assert value.strip(), "re-exported text must be non-empty"
