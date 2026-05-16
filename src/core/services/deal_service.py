@@ -1,0 +1,477 @@
+"""Business logic for the deal-creation flow.
+
+The :class:`DealService` implements steps 1-5 of the wizard described in
+``docs/03_deal_wizard.md`` (role / amount / commission share / terms /
+finalise) without any knowledge of aiogram, FSM storage, or the
+underlying transport. The Telegram-facing handlers and FSM states
+introduced in a later subtask call into this service exactly the same
+way a future web admin or a CLI script would.
+
+Boundary rules (mirrored from
+:mod:`src.core.services.user_service` and ``CLAUDE.md``):
+
+* The service knows **nothing** about aiogram, ``Bot`` or
+  ``CallbackQuery``.
+* The service owns no session: it talks to the database exclusively
+  through :class:`~src.core.repositories.deal_repo.DealRepository`,
+  which was constructed by the caller against an externally-managed
+  :class:`AsyncSession`.
+* The service never commits / rollbacks / closes - the caller's unit
+  of work owns the transaction boundary. Tests rely on this property to
+  verify that ``rollback`` after :meth:`finalize_creation` undoes both
+  the deal row and its ``created`` event.
+* The service never writes raw SQL - the repository is the only layer
+  allowed to express SQL.
+
+Money rules (from ``CLAUDE.md`` "Money" section):
+
+* ``Decimal`` everywhere; ``float`` inputs are explicitly rejected so a
+  caller cannot silently lose precision by passing ``0.1``.
+* ``amount_usdt`` is normalised to exactly 8 fractional digits to match
+  the ``NUMERIC(20, 8)`` column. Inputs with more than 8 fractional
+  digits raise :class:`DealValidationError` rather than being silently
+  rounded.
+"""
+
+from __future__ import annotations
+
+import secrets
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from src.core.exceptions import DealDraftIncompleteError, DealValidationError
+from src.core.models import Deal, DealCreatorRole, DealEvent
+from src.core.repositories.deal_repo import DealRepository
+
+_MIN_TERMS_LENGTH = 20
+"""Minimum length of the terms text after stripping surrounding whitespace."""
+
+_MAX_TERMS_LENGTH = 4000
+"""Maximum length of the terms text after stripping surrounding whitespace."""
+
+_MAX_AMOUNT_DECIMAL_PLACES = 8
+"""Maximum fractional digits accepted by :meth:`DealService.set_amount`.
+
+Matches the ``NUMERIC(20, 8)`` column type in the ``deals`` table.
+"""
+
+_AMOUNT_QUANTUM = Decimal("0.00000001")
+"""Quantum used to normalise ``amount_usdt`` to exactly 8 decimals."""
+
+_ALLOWED_COMMISSION_SHARES: tuple[Decimal, ...] = (
+    Decimal("0"),
+    Decimal("25"),
+    Decimal("50"),
+    Decimal("75"),
+    Decimal("100"),
+)
+"""The five commission-share values the wizard accepts (in percent)."""
+
+_COMMISSION_SHARE_QUANTUM = Decimal("0.01")
+"""Quantum used to normalise ``creator_commission_share`` to 2 decimals."""
+
+_DEEPLINK_TOKEN_NBYTES = 16
+"""Number of random bytes fed to :func:`secrets.token_urlsafe`.
+
+16 bytes (128 bits) is enough to make collisions practically impossible
+while keeping the resulting URL-safe token compact (~22 chars).
+"""
+
+
+@dataclass(slots=True)
+class DealDraftData:
+    """In-memory draft of a deal under construction.
+
+    The wizard accumulates user input across several steps; this DTO is
+    the value-object form of that draft. It is intentionally a plain
+    dataclass with optional fields because each step fills in exactly
+    one of them.
+
+    The service treats drafts as immutable from the caller's point of
+    view: every ``set_*`` method returns a new (or refreshed) draft
+    rather than mutating in place, so callers may safely keep a copy of
+    the previous step's draft if they need to undo.
+
+    Attributes:
+        creator_id: Telegram user id of the wizard user. Populated by
+            :meth:`DealService.start_creation` and never reset later.
+        creator_role: Whether the creator is the buyer or the seller.
+            ``None`` until step 1/6 of the wizard is answered.
+        amount_usdt: Total deal amount in USDT, ``NUMERIC(20, 8)``-shaped
+            ``Decimal``. ``None`` until step 2/6 is answered.
+        creator_commission_share: Percent of the service commission paid
+            by the creator (one of 0 / 25 / 50 / 75 / 100). ``None``
+            until step 3/6 is answered.
+        terms: Free-form deal terms agreed upon by both sides. ``None``
+            until step 4/6 is answered.
+    """
+
+    creator_id: int
+    creator_role: DealCreatorRole | None = None
+    amount_usdt: Decimal | None = None
+    creator_commission_share: Decimal | None = None
+    terms: str | None = None
+
+
+@dataclass(slots=True)
+class FinalizeDealResult:
+    """Outcome of :meth:`DealService.finalize_creation`.
+
+    Attributes:
+        deal: The freshly-inserted :class:`~src.core.models.deal.Deal`,
+            attached to the caller's session and refreshed so server
+            defaults (``status``, ``created_at``, ``updated_at``) are
+            visible.
+        event: The matching ``created`` row in
+            :class:`~src.core.models.deal_event.DealEvent`, also flushed
+            and refreshed.
+        deeplink_token: Convenience copy of ``deal.deeplink_token`` so
+            the caller can format the user-facing
+            ``/start deal_<token>`` URL without dereferencing the ORM
+            instance.
+    """
+
+    deal: Deal
+    event: DealEvent
+    deeplink_token: str
+
+
+class DealService:
+    """Coordinate the deal-creation wizard's business rules.
+
+    The service is intentionally stateless. Construct one per request /
+    per unit of work with an already-constructed
+    :class:`DealRepository` bound to the caller's session, and inject
+    the limits / commission as plain values so tests can exercise the
+    boundaries without touching :mod:`src.bot.config`.
+    """
+
+    def __init__(
+        self,
+        deal_repo: DealRepository,
+        *,
+        commission_pct: Decimal,
+        min_deal_amount_usdt: Decimal,
+        max_deal_amount_usdt: Decimal,
+        deal_timeout_minutes: int,
+    ) -> None:
+        """Bind the service to its repository and limits.
+
+        Args:
+            deal_repo: Repository over the ``deals`` and ``deal_events``
+                tables. The caller is expected to share a single
+                session between any repositories handed to this and any
+                other services in the same unit of work.
+            commission_pct: Service commission percentage frozen on
+                every deal at creation time (e.g. ``Decimal("3.00")``).
+            min_deal_amount_usdt: Inclusive lower bound for
+                :meth:`set_amount`. Must be strictly positive.
+            max_deal_amount_usdt: Inclusive upper bound for
+                :meth:`set_amount`. Must be ``>= min_deal_amount_usdt``.
+            deal_timeout_minutes: How many minutes after creation the
+                deal expires if the partner does not accept. Stamped
+                into ``deals.expires_at`` by :meth:`finalize_creation`.
+        """
+        self._deal_repo = deal_repo
+        self._commission_pct = commission_pct
+        self._min_deal_amount_usdt = min_deal_amount_usdt
+        self._max_deal_amount_usdt = max_deal_amount_usdt
+        self._deal_timeout_minutes = deal_timeout_minutes
+
+    def start_creation(self, creator_id: int) -> DealDraftData:
+        """Open a fresh deal draft for ``creator_id``.
+
+        This is a pure in-memory operation: nothing is written to the
+        database, no token is generated yet. The wizard will fill in
+        the rest of the fields step-by-step before
+        :meth:`finalize_creation` is invoked.
+
+        Args:
+            creator_id: Telegram user id of the wizard user. Must be a
+                positive integer (Telegram ids are positive ``BIGINT``
+                values; bot ids are also positive).
+
+        Returns:
+            A new :class:`DealDraftData` with only ``creator_id`` set.
+
+        Raises:
+            DealValidationError: If ``creator_id`` is not strictly
+                positive.
+        """
+        if not isinstance(creator_id, int) or isinstance(creator_id, bool):
+            raise DealValidationError("creator_id must be an int")
+        if creator_id <= 0:
+            raise DealValidationError("creator_id must be a positive integer")
+        return DealDraftData(creator_id=creator_id)
+
+    def set_role(
+        self,
+        draft: DealDraftData,
+        role: DealCreatorRole,
+    ) -> DealDraftData:
+        """Record the creator's role in the deal.
+
+        Args:
+            draft: The current draft.
+            role: Either ``DealCreatorRole.BUYER`` or
+                ``DealCreatorRole.SELLER``. Strings ``"buyer"`` /
+                ``"seller"`` are NOT accepted - convert them to the
+                enum at the caller (the handler) so the service stays
+                type-safe.
+
+        Returns:
+            A new :class:`DealDraftData` with ``creator_role`` set.
+
+        Raises:
+            DealValidationError: If ``role`` is not a
+                :class:`DealCreatorRole` member.
+        """
+        if not isinstance(role, DealCreatorRole):
+            raise DealValidationError("role must be a DealCreatorRole member (buyer or seller)")
+        return replace(draft, creator_role=role)
+
+    def set_amount(
+        self,
+        draft: DealDraftData,
+        amount: Decimal | str | int,
+    ) -> DealDraftData:
+        """Record the deal amount in USDT.
+
+        The amount is converted via ``Decimal(str(amount))`` so that
+        a string input like ``"25.5"`` round-trips to ``Decimal("25.5")``
+        without going through binary ``float`` (which would silently
+        lose precision on values like ``0.1``). ``float`` inputs are
+        explicitly rejected to make sure callers do not accidentally
+        bypass that guarantee.
+
+        After validation, the value is normalised to exactly 8
+        fractional digits via :meth:`Decimal.quantize` so it lines up
+        with the ``NUMERIC(20, 8)`` column type. Inputs that already
+        carry more than 8 fractional digits are rejected rather than
+        silently truncated.
+
+        Args:
+            draft: The current draft.
+            amount: Decimal, integer or numeric string. Must lie in
+                ``[min_deal_amount_usdt, max_deal_amount_usdt]`` and
+                carry no more than 8 fractional digits.
+
+        Returns:
+            A new :class:`DealDraftData` with ``amount_usdt`` set.
+
+        Raises:
+            DealValidationError: If ``amount`` is a ``float``, cannot be
+                parsed as a number, is non-positive, lies outside the
+                configured bounds, or carries more than 8 fractional
+                digits.
+        """
+        if isinstance(amount, bool) or isinstance(amount, float):
+            raise DealValidationError(
+                "amount must be Decimal, str, or int (float is rejected to preserve precision)"
+            )
+        if not isinstance(amount, (Decimal, str, int)):
+            raise DealValidationError("amount must be Decimal, str, or int")
+
+        try:
+            value = Decimal(str(amount))
+        except (InvalidOperation, ValueError) as exc:
+            raise DealValidationError(f"amount {amount!r} is not a valid number") from exc
+
+        if not value.is_finite():
+            raise DealValidationError("amount must be a finite number")
+        if value <= 0:
+            raise DealValidationError("amount must be strictly positive")
+        if value < self._min_deal_amount_usdt:
+            raise DealValidationError(f"amount must be at least {self._min_deal_amount_usdt} USDT")
+        if value > self._max_deal_amount_usdt:
+            raise DealValidationError(f"amount must be at most {self._max_deal_amount_usdt} USDT")
+
+        exponent = value.as_tuple().exponent
+        if not isinstance(exponent, int):
+            raise DealValidationError("amount must be a finite number")
+        decimal_places = -exponent if exponent < 0 else 0
+        if decimal_places > _MAX_AMOUNT_DECIMAL_PLACES:
+            raise DealValidationError("amount must have at most 8 decimal places")
+
+        normalised = value.quantize(_AMOUNT_QUANTUM)
+        return replace(draft, amount_usdt=normalised)
+
+    def set_commission_share(
+        self,
+        draft: DealDraftData,
+        creator_commission_share: Decimal | int | str,
+    ) -> DealDraftData:
+        """Record the share of the commission paid by the creator.
+
+        Only the five values the wizard exposes via the keyboard are
+        accepted: 0, 25, 50, 75, 100 (in percent). Anything else - in
+        particular ``10``, ``33``, ``101`` or negative numbers - is
+        rejected.
+
+        Args:
+            draft: The current draft.
+            creator_commission_share: One of 0 / 25 / 50 / 75 / 100,
+                given as :class:`Decimal`, ``int`` or numeric ``str``.
+                ``float`` is rejected for the same reason as in
+                :meth:`set_amount`.
+
+        Returns:
+            A new :class:`DealDraftData` with
+            ``creator_commission_share`` stored as a :class:`Decimal`
+            with two fractional digits.
+
+        Raises:
+            DealValidationError: If the value is not one of the five
+                allowed percentages.
+        """
+        if isinstance(creator_commission_share, bool) or isinstance(
+            creator_commission_share, float
+        ):
+            raise DealValidationError("creator_commission_share must be Decimal, int, or str")
+        if not isinstance(creator_commission_share, (Decimal, int, str)):
+            raise DealValidationError("creator_commission_share must be Decimal, int, or str")
+
+        try:
+            value = Decimal(str(creator_commission_share))
+        except (InvalidOperation, ValueError) as exc:
+            raise DealValidationError(
+                f"creator_commission_share {creator_commission_share!r} is not a valid number"
+            ) from exc
+
+        if not value.is_finite():
+            raise DealValidationError("creator_commission_share must be finite")
+
+        if not any(value == allowed for allowed in _ALLOWED_COMMISSION_SHARES):
+            raise DealValidationError("creator_commission_share must be one of 0, 25, 50, 75, 100")
+
+        normalised = value.quantize(_COMMISSION_SHARE_QUANTUM)
+        return replace(draft, creator_commission_share=normalised)
+
+    def set_terms(self, draft: DealDraftData, terms: str) -> DealDraftData:
+        """Record the agreed-upon deal terms.
+
+        The text is stripped of surrounding whitespace before length
+        validation - empty templates and whitespace-only inputs are
+        therefore rejected as too short.
+
+        Args:
+            draft: The current draft.
+            terms: Free-form deal terms entered by the user.
+
+        Returns:
+            A new :class:`DealDraftData` with the stripped ``terms``.
+
+        Raises:
+            DealValidationError: If ``terms`` is not a string, is
+                shorter than 20 characters after stripping, or longer
+                than 4000 characters.
+        """
+        if not isinstance(terms, str):
+            raise DealValidationError("terms must be a string")
+        stripped = terms.strip()
+        if len(stripped) < _MIN_TERMS_LENGTH:
+            raise DealValidationError(f"terms must be at least {_MIN_TERMS_LENGTH} characters long")
+        if len(stripped) > _MAX_TERMS_LENGTH:
+            raise DealValidationError(f"terms must be at most {_MAX_TERMS_LENGTH} characters long")
+        return replace(draft, terms=stripped)
+
+    async def finalize_creation(
+        self,
+        draft: DealDraftData,
+    ) -> FinalizeDealResult:
+        """Persist a completed draft as a ``pending_partner`` deal.
+
+        Steps performed:
+
+        1. Verify the draft has every required field set; raise
+           :class:`DealDraftIncompleteError` otherwise.
+        2. Generate a fresh, URL-safe deeplink token via
+           :meth:`_generate_deeplink_token`.
+        3. Compute ``expires_at = now(UTC) + deal_timeout_minutes``.
+        4. Insert the deal via
+           :meth:`DealRepository.create_deal` with the configured
+           commission percentage frozen in.
+        5. Append a ``created`` row to ``deal_events`` with a payload
+           that captures the public deal terms (amount, role, share)
+           for the audit log.
+
+        The service does **not** commit; the caller's unit of work
+        owns the transaction boundary, and a rollback after this method
+        rolls back both the deal and the event together.
+
+        Args:
+            draft: A draft produced by :meth:`start_creation` and
+                fully populated by ``set_*`` methods.
+
+        Returns:
+            A :class:`FinalizeDealResult` with the inserted
+            :class:`Deal`, the matching ``created`` :class:`DealEvent`,
+            and the deeplink token.
+
+        Raises:
+            DealDraftIncompleteError: If any of ``creator_role``,
+                ``amount_usdt``, ``creator_commission_share`` or
+                ``terms`` is still ``None``.
+        """
+        creator_role = draft.creator_role
+        amount_usdt = draft.amount_usdt
+        creator_commission_share = draft.creator_commission_share
+        terms = draft.terms
+
+        if draft.creator_id <= 0:
+            raise DealDraftIncompleteError("draft is missing creator_id")
+        if creator_role is None:
+            raise DealDraftIncompleteError("draft is missing creator_role")
+        if amount_usdt is None:
+            raise DealDraftIncompleteError("draft is missing amount_usdt")
+        if creator_commission_share is None:
+            raise DealDraftIncompleteError("draft is missing creator_commission_share")
+        if terms is None:
+            raise DealDraftIncompleteError("draft is missing terms")
+
+        deeplink_token = self._generate_deeplink_token()
+        expires_at = datetime.now(UTC) + timedelta(minutes=self._deal_timeout_minutes)
+
+        deal = await self._deal_repo.create_deal(
+            creator_id=draft.creator_id,
+            creator_role=creator_role,
+            amount_usdt=amount_usdt,
+            commission_pct=self._commission_pct,
+            creator_commission_share=creator_commission_share,
+            terms=terms,
+            deeplink_token=deeplink_token,
+            expires_at=expires_at,
+        )
+
+        payload: dict[str, Any] = {
+            "amount_usdt": str(amount_usdt),
+            "creator_role": creator_role.value,
+            "creator_commission_share": str(creator_commission_share),
+        }
+        event = await self._deal_repo.add_event(
+            deal_id=deal.id,
+            event_type="created",
+            actor_id=draft.creator_id,
+            payload=payload,
+        )
+
+        return FinalizeDealResult(
+            deal=deal,
+            event=event,
+            deeplink_token=deeplink_token,
+        )
+
+    @staticmethod
+    def _generate_deeplink_token() -> str:
+        """Return a fresh, URL-safe deeplink token.
+
+        Uses :func:`secrets.token_urlsafe` (cryptographically secure,
+        sourced from the OS RNG) instead of ``random.random``, and
+        encodes 16 random bytes (~128 bits) so the token is short
+        enough to embed in a Telegram deeplink while still being
+        infeasible to guess. The token never includes the user id - it
+        must stay opaque to the partner who clicks the link.
+        """
+        return secrets.token_urlsafe(_DEEPLINK_TOKEN_NBYTES)

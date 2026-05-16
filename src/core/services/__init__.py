@@ -7,6 +7,11 @@ HTTP, or any transport. Handlers consume services; repositories are
 the only layer below.
 """
 
+from src.core.services.deal_service import (
+    DealDraftData,
+    DealService,
+    FinalizeDealResult,
+)
 from src.core.services.user_service import (
     TelegramUserData,
     UserRegistrationResult,
@@ -14,6 +19,9 @@ from src.core.services.user_service import (
 )
 
 __all__ = [
+    "DealDraftData",
+    "DealService",
+    "FinalizeDealResult",
     "TelegramUserData",
     "UserRegistrationResult",
     "UserService",
