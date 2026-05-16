@@ -134,7 +134,44 @@ DEAL_ERROR_GENERIC = (
     "или обратитесь в поддержку."
 )
 
+# ---------------------------------------------------------------------------
+# Deal-acceptance via deeplink (see docs/03_deal_wizard.md)
+# ---------------------------------------------------------------------------
+
+DEAL_ACCEPTED = (
+    "✅ <b>Сделка принята</b>\n\n"
+    "🆔 ID сделки: <code>{deal_id}</code>\n\n"
+    "👤 Создатель — <b>{creator_role}</b>\n"
+    "🤝 Вы — <b>{partner_role}</b>\n"
+    "💲 Сумма: <b>{amount} USDT</b>\n\n"
+    "📝 <b>Условия:</b>\n"
+    "{terms}\n\n"
+    "⏳ Ожидаем продолжения по условиям сделки."
+)
+
+DEAL_ACCEPT_ERROR_NOT_FOUND = (
+    "❌ <b>Сделка не найдена.</b>\n\n"
+    "Проверьте ссылку и убедитесь, что вы открыли её "
+    "из пересланного сообщения создателя."
+)
+
+DEAL_ACCEPT_ERROR_UNAVAILABLE = (
+    "❌ <b>Сделку нельзя принять.</b>\n\n"
+    "Возможно, она уже принята другим участником, "
+    "отменена, истёк срок ожидания, или вы являетесь её создателем."
+)
+
+DEAL_ACCEPT_ERROR_GENERIC = (
+    "❌ <b>Не удалось принять сделку.</b>\n\n"
+    "Произошла внутренняя ошибка. Попробуйте позже "
+    "или обратитесь в поддержку."
+)
+
 __all__ = [
+    "DEAL_ACCEPTED",
+    "DEAL_ACCEPT_ERROR_GENERIC",
+    "DEAL_ACCEPT_ERROR_NOT_FOUND",
+    "DEAL_ACCEPT_ERROR_UNAVAILABLE",
     "DEAL_CANCELLED",
     "DEAL_CREATED",
     "DEAL_ERROR_GENERIC",

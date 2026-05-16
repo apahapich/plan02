@@ -5,6 +5,10 @@ from this package for convenience.
 """
 
 from src.bot.texts.ru import (
+    DEAL_ACCEPT_ERROR_GENERIC,
+    DEAL_ACCEPT_ERROR_NOT_FOUND,
+    DEAL_ACCEPT_ERROR_UNAVAILABLE,
+    DEAL_ACCEPTED,
     DEAL_CANCELLED,
     DEAL_CREATED,
     DEAL_ERROR_GENERIC,
@@ -21,6 +25,10 @@ from src.bot.texts.ru import (
 )
 
 __all__ = [
+    "DEAL_ACCEPTED",
+    "DEAL_ACCEPT_ERROR_GENERIC",
+    "DEAL_ACCEPT_ERROR_NOT_FOUND",
+    "DEAL_ACCEPT_ERROR_UNAVAILABLE",
     "DEAL_CANCELLED",
     "DEAL_CREATED",
     "DEAL_ERROR_GENERIC",
