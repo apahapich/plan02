@@ -645,3 +645,81 @@ class TestAcceptDeeplinkNoImplicitCommit:
         assert after is not None
         assert after.status == DealStatus.PENDING_PARTNER
         assert after.partner_id is None
+
+
+# ---------------------------------------------------------------------------
+# Locking: accept_deeplink must use SELECT ... FOR UPDATE
+# ---------------------------------------------------------------------------
+
+
+class TestAcceptDeeplinkUsesLock:
+    """Ensure :meth:`DealService.accept_deeplink` reads through the
+    locking lookup, not the plain one.
+
+    SQLite ignores ``FOR UPDATE`` so we cannot observe the lock at
+    runtime; instead we wrap the two repository methods on the bound
+    instance with spies and verify that the locking one is invoked and
+    the plain one is not. This pins the production behaviour (the
+    PostgreSQL row lock) at the contract level.
+    """
+
+    async def test_lock_method_is_called(
+        self,
+        service: DealService,
+        deal_repo: DealRepository,
+        creator_user: int,
+        partner_user: int,
+    ) -> None:
+        _, token = await _create_pending_deal_with_token(service, creator_user)
+
+        lock_calls: list[str] = []
+        plain_calls: list[str] = []
+        original_lock = deal_repo.get_by_deeplink_token_for_update
+        original_plain = deal_repo.get_by_deeplink_token
+
+        async def spy_lock(tok: str) -> Deal | None:
+            lock_calls.append(tok)
+            return await original_lock(tok)
+
+        async def spy_plain(tok: str) -> Deal | None:
+            plain_calls.append(tok)
+            return await original_plain(tok)
+
+        deal_repo.get_by_deeplink_token_for_update = spy_lock  # type: ignore[method-assign]
+        deal_repo.get_by_deeplink_token = spy_plain  # type: ignore[method-assign]
+
+        result = await service.accept_deeplink(token, partner_user)
+
+        assert result.deal.status == DealStatus.ACCEPTED
+        assert lock_calls == [token]
+        assert plain_calls == []
+
+    async def test_lock_method_is_called_even_on_not_found(
+        self,
+        service: DealService,
+        deal_repo: DealRepository,
+        creator_user: int,
+        partner_user: int,
+    ) -> None:
+        """The lock-aware lookup runs *before* we know the token is bad."""
+        lock_calls: list[str] = []
+        plain_calls: list[str] = []
+        original_lock = deal_repo.get_by_deeplink_token_for_update
+        original_plain = deal_repo.get_by_deeplink_token
+
+        async def spy_lock(tok: str) -> Deal | None:
+            lock_calls.append(tok)
+            return await original_lock(tok)
+
+        async def spy_plain(tok: str) -> Deal | None:
+            plain_calls.append(tok)
+            return await original_plain(tok)
+
+        deal_repo.get_by_deeplink_token_for_update = spy_lock  # type: ignore[method-assign]
+        deal_repo.get_by_deeplink_token = spy_plain  # type: ignore[method-assign]
+
+        with pytest.raises(DealNotFoundError):
+            await service.accept_deeplink("missing-token", partner_user)
+
+        assert lock_calls == ["missing-token"]
+        assert plain_calls == []

@@ -529,6 +529,20 @@ class DealService:
         rollback after this method undoes both the status change and
         the event row.
 
+        Concurrency: the initial lookup uses
+        :meth:`DealRepository.get_by_deeplink_token_for_update`, which
+        issues ``SELECT ... FOR UPDATE`` and locks the matched
+        ``deals`` row until the caller commits or rolls back. This
+        closes the race window between two partners who click the same
+        deeplink simultaneously: the second waiter is blocked until the
+        first transaction commits, then re-reads the (now updated)
+        ``partner_id`` and bails out with
+        :class:`~src.core.exceptions.DealAcceptanceError` instead of
+        silently overwriting the first acceptance. The lock is a
+        PostgreSQL-only safety net; SQLite (used in unit tests) ignores
+        the clause, which is fine because the tests do not exercise
+        true concurrency.
+
         SQLite quirk: ``Deal.expires_at`` is declared with
         ``timezone=True``, but SQLite stores ``DateTime`` values as
         naive strings, so :attr:`Deal.expires_at` may come back without
@@ -573,7 +587,7 @@ class DealService:
         if partner_id <= 0:
             raise DealValidationError("partner_id must be a positive integer")
 
-        deal = await self._deal_repo.get_by_deeplink_token(token)
+        deal = await self._deal_repo.get_by_deeplink_token_for_update(token)
         if deal is None:
             raise DealNotFoundError("deal with the given deeplink token was not found")
 

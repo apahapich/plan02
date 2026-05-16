@@ -77,6 +77,37 @@ class DealRepository(BaseRepository[Deal]):
         result = await self.session.execute(stmt)
         return result.scalars().first()
 
+    async def get_by_deeplink_token_for_update(self, token: str) -> Deal | None:
+        """Return a deal by deeplink token with a row-level lock.
+
+        The statement is ``SELECT ... FOR UPDATE`` (via
+        :meth:`Select.with_for_update`). On PostgreSQL the matched
+        ``deals`` row is locked until the surrounding transaction
+        commits or rolls back, so two concurrent partners clicking the
+        same deeplink cannot both pass the "partner_id IS NULL" check
+        in
+        :meth:`~src.core.services.deal_service.DealService.accept_deeplink`
+        and race to ``UPDATE`` the row - the second waiter sees the
+        committed ``partner_id`` from the first transaction and bails
+        out with :class:`~src.core.exceptions.DealAcceptanceError`.
+
+        SQLite (used in the unit-test suite) does not implement
+        ``SELECT ... FOR UPDATE`` and silently ignores the clause. That
+        is acceptable: the lock semantics are a PostgreSQL-only
+        production safety net, and the rest of ``accept_deeplink``'s
+        invariants are exercised by the existing in-memory tests.
+
+        Args:
+            token: Value of ``deals.deeplink_token`` (unique).
+
+        Returns:
+            The matching :class:`Deal`, or ``None`` if no such row
+            exists.
+        """
+        stmt = select(Deal).where(Deal.deeplink_token == token).with_for_update()
+        result = await self.session.execute(stmt)
+        return result.scalars().first()
+
     async def create_deal(
         self,
         creator_id: int,

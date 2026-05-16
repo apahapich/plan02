@@ -247,6 +247,39 @@ class TestGetByDeeplinkToken:
 
 
 # ---------------------------------------------------------------------------
+# get_by_deeplink_token_for_update
+# ---------------------------------------------------------------------------
+
+
+class TestGetByDeeplinkTokenForUpdate:
+    """Contract checks for the locking variant of the token lookup.
+
+    We do not assert anything about actual row locking: SQLite (which
+    the unit-test suite runs against) silently ignores
+    ``SELECT ... FOR UPDATE``. The PostgreSQL lock semantics are
+    documented on the repository method and are a production safety
+    net only.
+    """
+
+    async def test_returns_existing_deal(
+        self,
+        repo: DealRepository,
+        user_repo: UserRepository,
+    ) -> None:
+        token = _token()
+        created = await _make_deal(repo, user_repo, deeplink_token=token)
+
+        found = await repo.get_by_deeplink_token_for_update(token)
+
+        assert found is not None
+        assert found.id == created.id
+        assert found.deeplink_token == token
+
+    async def test_returns_none_for_unknown_token(self, repo: DealRepository) -> None:
+        assert await repo.get_by_deeplink_token_for_update("does-not-exist") is None
+
+
+# ---------------------------------------------------------------------------
 # set_partner
 # ---------------------------------------------------------------------------
 
