@@ -11,6 +11,7 @@ from src.core.services.deal_service import (
     AcceptDealResult,
     DealDraftData,
     DealService,
+    ExpirePendingDealsResult,
     FinalizeDealResult,
 )
 from src.core.services.user_service import (
@@ -23,6 +24,7 @@ __all__ = [
     "AcceptDealResult",
     "DealDraftData",
     "DealService",
+    "ExpirePendingDealsResult",
     "FinalizeDealResult",
     "TelegramUserData",
     "UserRegistrationResult",

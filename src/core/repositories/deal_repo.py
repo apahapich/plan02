@@ -291,6 +291,36 @@ class DealRepository(BaseRepository[Deal]):
         await self.session.refresh(deal)
         return deal
 
+    async def mark_expired(self, deal_id: uuid.UUID) -> Deal | None:
+        """Move a deal to ``expired`` and stamp ``cancelled_at``.
+
+        The ``deals`` table has no dedicated ``expired_at`` column, so
+        we re-use ``cancelled_at`` as the generic terminal-state
+        timestamp. ``cancellation_reason`` is set to the constant
+        ``"expired_waiting_partner"`` so an admin can later distinguish
+        a system-issued expiration from an explicit user / arbitrator
+        cancellation just by looking at the row, without joining the
+        event log. The status itself stays ``EXPIRED`` (not
+        ``CANCELLED``) so user-facing lists and analytics keep the
+        two cases separate.
+
+        Args:
+            deal_id: UUID of the deal.
+
+        Returns:
+            The updated :class:`Deal`, or ``None`` if no such deal
+            exists.
+        """
+        deal = await self.session.get(Deal, deal_id)
+        if deal is None:
+            return None
+        deal.status = DealStatus.EXPIRED
+        deal.cancelled_at = func.now()  # type: ignore[assignment]
+        deal.cancellation_reason = "expired_waiting_partner"
+        await self.session.flush()
+        await self.session.refresh(deal)
+        return deal
+
     async def soft_delete(
         self,
         deal_id: uuid.UUID,

@@ -38,7 +38,8 @@ Money rules (from ``CLAUDE.md`` "Money" section):
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass, replace
+import uuid
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -169,6 +170,25 @@ class AcceptDealResult:
 
     deal: Deal
     event: DealEvent
+
+
+@dataclass(slots=True)
+class ExpirePendingDealsResult:
+    """Outcome of :meth:`DealService.expire_pending_deals`.
+
+    Attributes:
+        expired_count: Number of deals whose status was actually moved
+            from ``pending_partner`` to ``expired`` in this call. ``0``
+            when no deal is past its ``expires_at`` yet.
+        deal_ids: UUIDs of the expired deals, in the same order as the
+            repository returned them (i.e. oldest ``expires_at``
+            first). Provided so the caller can later send notifications
+            or schedule follow-up jobs without re-querying the
+            database.
+    """
+
+    expired_count: int
+    deal_ids: list[uuid.UUID] = field(default_factory=list)
 
 
 class DealService:
@@ -624,6 +644,89 @@ class DealService:
         )
 
         return AcceptDealResult(deal=updated_deal, event=event)
+
+    async def expire_pending_deals(
+        self,
+        now: datetime | None = None,
+        limit: int = 100,
+    ) -> ExpirePendingDealsResult:
+        """Expire ``pending_partner`` deals whose ``expires_at <= now``.
+
+        This is the persistence-side counterpart of the auto-cancel
+        timer described in ``docs/03_deal_wizard.md`` "Auto-expire":
+        deals whose partner-acceptance window ran out are moved from
+        ``pending_partner`` to ``expired``, and an ``expired`` row is
+        appended to ``deal_events`` for each one so the audit log stays
+        consistent with the new status.
+
+        The method:
+
+        1. Looks up at most ``limit`` candidates via
+           :meth:`DealRepository.list_expired_pending`. The repository
+           query already filters out non-pending statuses
+           (``accepted`` / ``in_progress`` / ``completed`` /
+           ``cancelled`` / ``expired`` / ``disputed``) and soft-deleted
+           rows, so no extra guard is needed at the service level.
+        2. For each candidate, calls
+           :meth:`DealRepository.mark_expired` (which sets
+           ``status = expired``, ``cancelled_at = now()`` and
+           ``cancellation_reason = "expired_waiting_partner"``).
+        3. Appends a system-issued ``expired`` event with
+           ``actor_id=None`` and a payload that captures the
+           ``old_status`` / ``new_status`` transition plus a stable
+           ``"reason": "partner_timeout"`` marker, so admins can later
+           tell apart auto-expirations from other ``expired`` events
+           without reading the deal row.
+
+        The service does **not** commit; the caller's unit of work
+        (typically the scheduler job in
+        :mod:`src.core.scheduler.deal_timeout`) owns the transaction
+        boundary and a rollback after this method undoes the entire
+        batch atomically.
+
+        Args:
+            now: Reference timestamp for the comparison. Defaults to
+                :func:`datetime.now(UTC) <datetime.datetime.now>` so
+                callers may pass an explicit value in tests without
+                monkey-patching :mod:`datetime`.
+            limit: Upper bound on the number of deals processed in a
+                single call. Mirrors the repository default and acts
+                as a safety valve so a backlog cannot stall the
+                scheduler tick.
+
+        Returns:
+            An :class:`ExpirePendingDealsResult` carrying the number
+            of expired deals and their ids. Returns
+            ``ExpirePendingDealsResult(expired_count=0, deal_ids=[])``
+            when nothing is past its ``expires_at`` yet.
+        """
+        reference_now = now if now is not None else datetime.now(UTC)
+        candidates = await self._deal_repo.list_expired_pending(reference_now, limit=limit)
+        if not candidates:
+            return ExpirePendingDealsResult(expired_count=0, deal_ids=[])
+
+        expired_ids: list[uuid.UUID] = []
+        for deal in candidates:
+            updated = await self._deal_repo.mark_expired(deal.id)
+            if updated is None:
+                continue
+            payload: dict[str, Any] = {
+                "old_status": DealStatus.PENDING_PARTNER.value,
+                "new_status": DealStatus.EXPIRED.value,
+                "reason": "partner_timeout",
+            }
+            await self._deal_repo.add_event(
+                deal_id=updated.id,
+                event_type="expired",
+                actor_id=None,
+                payload=payload,
+            )
+            expired_ids.append(updated.id)
+
+        return ExpirePendingDealsResult(
+            expired_count=len(expired_ids),
+            deal_ids=expired_ids,
+        )
 
     @staticmethod
     def _generate_deeplink_token() -> str:
